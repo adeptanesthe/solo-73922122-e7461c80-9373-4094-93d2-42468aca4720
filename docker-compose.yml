@@ -1,0 +1,48 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # 日志走 stderr，可用 `docker compose logs db` 抓取（log_statement=all 记录
+    # Parse 后的 execute 与 ERROR），与 API 侧 libpq trace / strace 按时间戳对照
+    command:
+      - postgres
+      - -c
+      - log_statement=all
+      - -c
+      - log_min_messages=info
+      - -c
+      - log_min_error_statement=error
+      - -c
+      - log_line_prefix=%m [%p] %a %u@%d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    environment:
+      # 服务端预备语句：首次执行即 Parse 到服务端（模拟已预热会话）
+      PG_DSN: "host=db port=5432 user=postgres password=postgres dbname=postgres connect_timeout=5"
+      PREPARE_THRESHOLD: "0"
+      # 可选：libpq 协议 trace（Parse/Bind/Execute/ErrorResponse 留痕）
+      PG_TRACE_DIR: "/tmp/pgtrace"
+      SCHEMA_PATH: "/srv/app/schema.sql"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./run/traces:/tmp/pgtrace
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
